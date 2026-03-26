@@ -1,0 +1,900 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Bookoff Scanner</title>
+  <link rel="manifest" href="/manifest.json">
+  <meta name="theme-color" content="#1a1a1a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Bookoff Scanner">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #0f0f0f;
+      --surface: #1e1e1e;
+      --surface2: #2a2a2a;
+      --border: #333;
+      --text: #f0f0f0;
+      --text-muted: #888;
+      --accent: #00d4aa;
+      --accent2: #7c6af5;
+      --red: #ff4d6d;
+      --yellow: #ffd166;
+      --green: #06d6a0;
+      --radius: 16px;
+    }
+
+    html, body { height: 100%; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+
+    /* ===== STATES ===== */
+    .state { display: none; min-height: 100vh; }
+    .state.active { display: flex; flex-direction: column; }
+
+    /* ===== CAMERA STATE ===== */
+    #state-camera {
+      position: relative;
+      background: #000;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    #video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      position: absolute;
+      inset: 0;
+    }
+
+    #file-input {
+      position: absolute;
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+
+    .scan-frame {
+      position: relative;
+      z-index: 2;
+      width: min(72vw, 300px);
+      aspect-ratio: 1;
+      border: 2.5px solid var(--accent);
+      border-radius: 20px;
+      box-shadow: 0 0 0 9999px rgba(0,0,0,.45);
+    }
+    .scan-frame::before, .scan-frame::after,
+    .scan-frame span::before, .scan-frame span::after {
+      content: '';
+      position: absolute;
+      width: 22px;
+      height: 22px;
+      border-color: var(--accent);
+      border-style: solid;
+    }
+    .scan-frame::before  { top: -2px; left: -2px;  border-width: 3px 0 0 3px; border-radius: 6px 0 0 0; }
+    .scan-frame::after   { top: -2px; right: -2px; border-width: 3px 3px 0 0; border-radius: 0 6px 0 0; }
+    .scan-frame span::before { bottom: -2px; left: -2px;  border-width: 0 0 3px 3px; border-radius: 0 0 0 6px; }
+    .scan-frame span::after  { bottom: -2px; right: -2px; border-width: 0 3px 3px 0; border-radius: 0 0 6px 0; }
+
+    .camera-hint {
+      position: absolute;
+      bottom: 170px;
+      z-index: 3;
+      color: rgba(255,255,255,.8);
+      font-size: 13px;
+      text-align: center;
+      text-shadow: 0 1px 4px rgba(0,0,0,.8);
+    }
+
+    .camera-controls {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      z-index: 3;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 28px;
+      padding: 28px 28px calc(28px + env(safe-area-inset-bottom));
+      background: linear-gradient(transparent, rgba(0,0,0,.8));
+    }
+
+    .btn-capture {
+      width: 72px;
+      height: 72px;
+      border-radius: 50%;
+      border: 4px solid #fff;
+      background: rgba(255,255,255,.15);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      backdrop-filter: blur(4px);
+      transition: transform .1s, background .15s;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .btn-capture:active { transform: scale(.92); background: rgba(255,255,255,.35); }
+    .btn-capture-inner {
+      width: 52px;
+      height: 52px;
+      border-radius: 50%;
+      background: #fff;
+    }
+
+    .btn-gallery {
+      width: 48px;
+      height: 48px;
+      border-radius: 12px;
+      border: 2px solid rgba(255,255,255,.4);
+      background: rgba(255,255,255,.1);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      font-size: 20px;
+      backdrop-filter: blur(4px);
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    .camera-error {
+      position: absolute;
+      inset: 0;
+      z-index: 5;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      background: rgba(0,0,0,.85);
+      padding: 32px;
+      text-align: center;
+    }
+    .camera-error h3 { color: var(--red); font-size: 17px; }
+    .camera-error p { color: var(--text-muted); font-size: 14px; line-height: 1.6; }
+
+    /* ===== LOADING STATE ===== */
+    #state-loading {
+      align-items: center;
+      justify-content: center;
+      gap: 24px;
+      background: var(--bg);
+    }
+
+    .thumb-preview {
+      width: 120px;
+      height: 120px;
+      border-radius: var(--radius);
+      object-fit: cover;
+      border: 2px solid var(--border);
+    }
+
+    .spinner {
+      width: 48px;
+      height: 48px;
+      border: 3px solid var(--border);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin .8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .loading-text { color: var(--text-muted); font-size: 15px; }
+
+    /* ===== RESULT STATE ===== */
+    #state-result {
+      background: var(--bg);
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    .result-header {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      background: var(--bg);
+      padding: 14px 20px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    .result-thumb {
+      width: 44px;
+      height: 44px;
+      border-radius: 10px;
+      object-fit: cover;
+      flex-shrink: 0;
+    }
+    .result-header-name {
+      flex: 1;
+      font-size: 15px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .result-body {
+      padding: 16px 16px calc(100px + env(safe-area-inset-bottom));
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .card {
+      background: var(--surface);
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      overflow: hidden;
+    }
+    .card-header {
+      padding: 13px 16px 10px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      border-bottom: 1px solid var(--border);
+    }
+    .card-body { padding: 14px 16px; }
+
+    /* Product card */
+    .product-name-ja { font-size: 18px; font-weight: 700; line-height: 1.3; margin-bottom: 8px; }
+    .product-name-en { font-size: 13px; color: var(--text-muted); margin-bottom: 14px; }
+
+    .query-row {
+      display: flex;
+      gap: 8px;
+      align-items: stretch;
+    }
+    .query-input {
+      flex: 1;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      color: var(--text);
+      font-size: 14px;
+      padding: 10px 12px;
+      outline: none;
+      transition: border-color .15s;
+    }
+    .query-input:focus { border-color: var(--accent); }
+    .btn-search {
+      background: var(--accent);
+      color: #000;
+      border: none;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 700;
+      padding: 0 14px;
+      cursor: pointer;
+      white-space: nowrap;
+      -webkit-tap-highlight-color: transparent;
+      transition: opacity .15s;
+    }
+    .btn-search:active { opacity: .75; }
+
+    /* Price card */
+    .price-main {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      margin-bottom: 6px;
+    }
+    .price-usd { font-size: 32px; font-weight: 800; color: var(--accent); }
+    .price-jpy { font-size: 18px; font-weight: 600; color: var(--text-muted); }
+
+    .price-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+    }
+    .price-chip {
+      background: var(--surface2);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    .price-chip strong { color: var(--text); }
+
+    .demand-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 12px;
+      border-radius: 20px;
+      font-size: 13px;
+      font-weight: 700;
+      margin-top: 12px;
+    }
+    .demand-high { background: rgba(255,77,109,.15); color: var(--red); }
+    .demand-mid  { background: rgba(255,209,102,.15); color: var(--yellow); }
+    .demand-low  { background: rgba(6,214,160,.15);  color: var(--green); }
+    .demand-reason { margin-top: 6px; font-size: 12px; color: var(--text-muted); }
+
+    /* Profit card */
+    .profit-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 9px 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 14px;
+    }
+    .profit-row:last-child { border-bottom: none; }
+    .profit-label { color: var(--text-muted); }
+    .profit-value { font-weight: 600; }
+
+    .cost-input-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .cost-label { font-size: 14px; color: var(--text-muted); white-space: nowrap; }
+    .cost-input {
+      flex: 1;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      color: var(--text);
+      font-size: 16px;
+      padding: 10px 12px;
+      outline: none;
+      text-align: right;
+      transition: border-color .15s;
+    }
+    .cost-input:focus { border-color: var(--accent); }
+
+    .profit-total {
+      margin-top: 4px;
+      padding: 14px;
+      background: var(--surface2);
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .profit-total-label { font-size: 13px; color: var(--text-muted); }
+    .profit-total-value { font-size: 24px; font-weight: 800; }
+    .profit-positive { color: var(--accent); }
+    .profit-negative { color: var(--red); }
+
+    /* History */
+    .history-section {
+      padding: 0 16px 8px;
+    }
+    .history-title {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      margin-bottom: 10px;
+      padding-top: 4px;
+    }
+    .history-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .history-item {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 12px;
+      background: var(--surface);
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+      transition: background .15s;
+    }
+    .history-item:active { background: var(--surface2); }
+    .history-thumb {
+      width: 40px;
+      height: 40px;
+      border-radius: 8px;
+      object-fit: cover;
+      flex-shrink: 0;
+      background: var(--surface2);
+    }
+    .history-info { flex: 1; min-width: 0; }
+    .history-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .history-price { font-size: 12px; color: var(--accent); margin-top: 2px; }
+
+    /* Footer */
+    .result-footer {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+      background: linear-gradient(transparent, var(--bg) 40%);
+      display: flex;
+      gap: 10px;
+    }
+    .btn-rescan {
+      flex: 1;
+      padding: 15px;
+      border-radius: 14px;
+      border: none;
+      background: var(--accent);
+      color: #000;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+      transition: opacity .15s;
+    }
+    .btn-rescan:active { opacity: .75; }
+
+    /* Offline banner */
+    #offline-banner {
+      display: none;
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 100;
+      background: var(--red);
+      color: #fff;
+      text-align: center;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 10px;
+      padding-top: calc(10px + env(safe-area-inset-top));
+    }
+  </style>
+</head>
+<body>
+
+<div id="offline-banner">インターネット接続を確認してください</div>
+
+<!-- ===== STATE: CAMERA ===== -->
+<div id="state-camera" class="state active">
+  <video id="video" autoplay playsinline muted></video>
+  <div class="scan-frame"><span></span></div>
+  <p class="camera-hint">商品をスキャン枠に合わせて撮影</p>
+  <canvas id="canvas" style="display:none"></canvas>
+  <input id="file-input" type="file" accept="image/*" capture="environment">
+
+  <div class="camera-controls">
+    <button class="btn-gallery" id="btn-gallery" title="ギャラリーから選択">🖼</button>
+    <button class="btn-capture" id="btn-capture">
+      <div class="btn-capture-inner"></div>
+    </button>
+    <div style="width:48px"></div>
+  </div>
+
+  <div id="camera-error" class="camera-error" style="display:none">
+    <h3>カメラへのアクセスを許可してください</h3>
+    <p>設定 › プライバシーとセキュリティ › カメラ<br>でこのサイトを許可してください。</p>
+    <button class="btn-rescan" style="margin-top:8px" id="btn-use-file">
+      ファイルから画像を選択
+    </button>
+  </div>
+</div>
+
+<!-- ===== STATE: LOADING ===== -->
+<div id="state-loading" class="state">
+  <img id="loading-thumb" class="thumb-preview" src="" alt="">
+  <div class="spinner"></div>
+  <p class="loading-text" id="loading-text">Geminiが解析中...</p>
+</div>
+
+<!-- ===== STATE: RESULT ===== -->
+<div id="state-result" class="state">
+  <div class="result-header">
+    <img id="result-thumb" class="result-thumb" src="" alt="">
+    <span class="result-header-name" id="result-header-name"></span>
+  </div>
+
+  <div class="result-body">
+    <!-- Card 1: Product info -->
+    <div class="card" id="card-product">
+      <div class="card-header">商品情報</div>
+      <div class="card-body">
+        <div class="product-name-ja" id="product-name-ja"></div>
+        <div class="product-name-en" id="product-name-en"></div>
+        <label style="font-size:12px;color:var(--text-muted);display:block;margin-bottom:6px">
+          違う場合はここを修正
+        </label>
+        <div class="query-row">
+          <input class="query-input" id="query-input" type="text" placeholder="eBay検索クエリ">
+          <button class="btn-search" id="btn-search">再検索</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Card 2: eBay price -->
+    <div class="card" id="card-price">
+      <div class="card-header">eBay相場</div>
+      <div class="card-body">
+        <div id="price-nodata" style="display:none;color:var(--text-muted);font-size:14px">
+          落札実績が見つかりませんでした。需要が低いか、レアな商品の可能性があります。
+        </div>
+        <div id="price-data">
+          <div class="price-main">
+            <span class="price-usd" id="price-avg-usd">—</span>
+            <span class="price-jpy" id="price-avg-jpy"></span>
+          </div>
+          <div class="price-meta">
+            <div class="price-chip">レンジ: <strong id="price-range">—</strong></div>
+            <div class="price-chip">落札数: <strong id="sold-count">—</strong></div>
+            <div class="price-chip">出品数: <strong id="active-count">—</strong></div>
+          </div>
+          <div id="demand-badge" class="demand-badge">—</div>
+          <div class="demand-reason" id="demand-reason"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Card 3: Profit calc -->
+    <div class="card" id="card-profit">
+      <div class="card-header">利益計算</div>
+      <div class="card-body">
+        <div class="cost-input-row">
+          <span class="cost-label">仕入れ値</span>
+          <input class="cost-input" id="cost-input" type="number" min="0" step="100" placeholder="0">
+          <span style="font-size:14px;color:var(--text-muted)">円</span>
+        </div>
+
+        <div id="profit-rows">
+          <div class="profit-row">
+            <span class="profit-label">平均落札価格</span>
+            <span class="profit-value" id="p-sell">—</span>
+          </div>
+          <div class="profit-row">
+            <span class="profit-label">仕入れ値 (USD換算)</span>
+            <span class="profit-value" id="p-cost">—</span>
+          </div>
+          <div class="profit-row">
+            <span class="profit-label">eBay手数料 (13.25%)</span>
+            <span class="profit-value" id="p-fee">—</span>
+          </div>
+          <div class="profit-row">
+            <span class="profit-label">国際送料目安</span>
+            <span class="profit-value" id="p-ship">—</span>
+          </div>
+        </div>
+
+        <div class="profit-total">
+          <span class="profit-total-label">利益目安</span>
+          <div>
+            <span class="profit-total-value" id="p-total">—</span>
+            <span style="font-size:13px;color:var(--text-muted);margin-left:6px" id="p-rate"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- History -->
+    <div class="history-section" id="history-section" style="display:none">
+      <div class="history-title">スキャン履歴</div>
+      <div class="history-list" id="history-list"></div>
+    </div>
+  </div>
+
+  <div class="result-footer">
+    <button class="btn-rescan" id="btn-rescan">もう一度スキャン</button>
+  </div>
+</div>
+
+<script>
+// ============================================================
+// State management
+// ============================================================
+let currentResult = null;
+let currentImageDataUrl = null;
+let videoStream = null;
+
+function showState(name) {
+  document.querySelectorAll('.state').forEach(el => el.classList.remove('active'));
+  document.getElementById('state-' + name).classList.add('active');
+}
+
+// ============================================================
+// Camera setup
+// ============================================================
+const video = document.getElementById('video');
+const canvas = document.getElementById('canvas');
+const fileInput = document.getElementById('file-input');
+const cameraError = document.getElementById('camera-error');
+
+async function startCamera() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+      audio: false,
+    });
+    videoStream = stream;
+    video.srcObject = stream;
+    video.style.display = 'block';
+    cameraError.style.display = 'none';
+  } catch (err) {
+    console.warn('getUserMedia failed:', err);
+    video.style.display = 'none';
+    cameraError.style.display = 'flex';
+  }
+}
+
+function stopCamera() {
+  if (videoStream) {
+    videoStream.getTracks().forEach(t => t.stop());
+    videoStream = null;
+  }
+}
+
+// Capture from video
+document.getElementById('btn-capture').addEventListener('click', () => {
+  if (!videoStream) {
+    fileInput.click();
+    return;
+  }
+  canvas.width = video.videoWidth || 1280;
+  canvas.height = video.videoHeight || 720;
+  canvas.getContext('2d').drawImage(video, 0, 0);
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+  stopCamera();
+  submitImage(dataUrl);
+});
+
+// Gallery button
+document.getElementById('btn-gallery').addEventListener('click', () => fileInput.click());
+document.getElementById('btn-use-file').addEventListener('click', () => fileInput.click());
+
+// File input (iOS fallback / gallery)
+fileInput.addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (ev) => submitImage(ev.target.result);
+  reader.readAsDataURL(file);
+  fileInput.value = '';
+});
+
+// ============================================================
+// Submit image to backend
+// ============================================================
+async function submitImage(dataUrl) {
+  currentImageDataUrl = dataUrl;
+  document.getElementById('loading-thumb').src = dataUrl;
+  document.getElementById('loading-text').textContent = 'Geminiが解析中...';
+  showState('loading');
+
+  const mimeMatch = dataUrl.match(/data:([^;]+);/);
+  const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+  const b64 = dataUrl.split(',')[1];
+
+  await doResearch({ image_base64: b64, mime_type: mimeType });
+}
+
+// Re-search with manual query
+document.getElementById('btn-search').addEventListener('click', async () => {
+  const q = document.getElementById('query-input').value.trim();
+  if (!q) return;
+  document.getElementById('loading-text').textContent = '再検索中...';
+  showState('loading');
+  await doResearch({ search_query: q });
+});
+
+async function doResearch(body, retryCount = 0) {
+  try {
+    const resp = await fetch('/api/research', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15000),
+    });
+
+    // 429: rate limit → auto retry after 3s
+    if (resp.status === 429) {
+      if (retryCount < 3) {
+        const waitSec = 3 * (retryCount + 1);
+        document.getElementById('loading-text').textContent =
+          `リクエストが多すぎます。${waitSec}秒後に自動リトライします... (${retryCount + 1}/3)`;
+        showState('loading');
+        await new Promise((r) => setTimeout(r, waitSec * 1000));
+        return doResearch(body, retryCount + 1);
+      }
+      throw new Error('少し待ってから再試行してください（レート制限）');
+    }
+
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({ detail: 'Unknown error' }));
+      throw new Error(err.detail || `HTTP ${resp.status}`);
+    }
+
+    const data = await resp.json();
+    currentResult = data;
+    renderResult(data);
+    saveHistory(data);
+    showState('result');
+  } catch (err) {
+    alert('エラー: ' + err.message);
+    showState('camera');
+    startCamera();
+  }
+}
+
+// ============================================================
+// Render result
+// ============================================================
+function renderResult(data) {
+  // Header
+  document.getElementById('result-thumb').src = currentImageDataUrl || '';
+  document.getElementById('result-header-name').textContent = data.product_name_ja;
+
+  // Card 1
+  document.getElementById('product-name-ja').textContent = data.product_name_ja;
+  document.getElementById('product-name-en').textContent = data.product_name_en;
+  document.getElementById('query-input').value = data.ebay_query;
+
+  // Card 2: price
+  const sold = data.sold;
+  const active = data.active_listings;
+  const noData = !sold.avg_usd;
+
+  document.getElementById('price-nodata').style.display = noData ? 'block' : 'none';
+  document.getElementById('price-data').style.display = noData ? 'none' : 'block';
+
+  if (!noData) {
+    document.getElementById('price-avg-usd').textContent = `$${sold.avg_usd.toFixed(0)}`;
+    document.getElementById('price-avg-jpy').textContent =
+      sold.avg_jpy ? `¥${sold.avg_jpy.toLocaleString()}` : '';
+    document.getElementById('price-range').textContent =
+      `$${sold.min_usd?.toFixed(0) ?? '?'} 〜 $${sold.max_usd?.toFixed(0) ?? '?'}`;
+    document.getElementById('sold-count').textContent = `${sold.count}件`;
+    document.getElementById('active-count').textContent =
+      active.count ? `${active.count}件` : '—';
+
+    const badge = document.getElementById('demand-badge');
+    badge.className = 'demand-badge';
+    if (data.demand === '高') { badge.classList.add('demand-high'); badge.textContent = '🔴 需要: 高'; }
+    else if (data.demand === '中') { badge.classList.add('demand-mid'); badge.textContent = '🟡 需要: 中'; }
+    else { badge.classList.add('demand-low'); badge.textContent = '🟢 需要: 低'; }
+
+    document.getElementById('demand-reason').textContent = data.demand_reason;
+  }
+
+  // Card 3: profit (initial render with 0 cost)
+  renderProfit(0);
+
+  // History
+  renderHistory();
+}
+
+function renderProfit(costJpy) {
+  if (!currentResult) return;
+  const data = currentResult;
+  const meta = data.meta;
+  const soldAvgUsd = data.sold.avg_usd;
+
+  if (!soldAvgUsd) {
+    ['p-sell','p-cost','p-fee','p-ship','p-total','p-rate'].forEach(id =>
+      document.getElementById(id).textContent = '—');
+    return;
+  }
+
+  const rate = meta.usd_to_jpy;
+  const sellUsd = soldAvgUsd;
+  const costUsd = costJpy / rate;
+  const feeUsd = sellUsd * meta.ebay_fee_rate;
+  const shipUsd = meta.shipping_usd;
+  const profitUsd = sellUsd - costUsd - feeUsd - shipUsd;
+  const profitRate = sellUsd > 0 ? (profitUsd / sellUsd * 100) : 0;
+
+  const fmt = (usd) => `$${usd.toFixed(2)}`;
+
+  document.getElementById('p-sell').textContent = fmt(sellUsd);
+  document.getElementById('p-cost').textContent = fmt(costUsd);
+  document.getElementById('p-fee').textContent = fmt(feeUsd);
+  document.getElementById('p-ship').textContent = fmt(shipUsd);
+
+  const totalEl = document.getElementById('p-total');
+  totalEl.textContent = `${fmt(profitUsd)} (¥${Math.round(profitUsd * rate).toLocaleString()})`;
+  totalEl.className = 'profit-total-value ' + (profitUsd >= 0 ? 'profit-positive' : 'profit-negative');
+  document.getElementById('p-rate').textContent = `${profitRate.toFixed(1)}%`;
+}
+
+document.getElementById('cost-input').addEventListener('input', (e) => {
+  const v = parseFloat(e.target.value) || 0;
+  renderProfit(v);
+});
+
+// ============================================================
+// History (localStorage)
+// ============================================================
+const HISTORY_KEY = 'bookoff_history';
+const HISTORY_MAX = 5;
+
+function saveHistory(data) {
+  const list = loadHistory();
+  const entry = {
+    ts: Date.now(),
+    product_name_ja: data.product_name_ja,
+    avg_usd: data.sold.avg_usd,
+    avg_jpy: data.sold.avg_jpy,
+    image: currentImageDataUrl ? currentImageDataUrl.substring(0, 300) : '',
+    result: data,
+  };
+  list.unshift(entry);
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(0, HISTORY_MAX)));
+  } catch (e) {
+    // Storage full – store without image
+    entry.image = '';
+    try { localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(0, HISTORY_MAX))); } catch (_) {}
+  }
+}
+
+function loadHistory() {
+  try { return JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]'); } catch { return []; }
+}
+
+function renderHistory() {
+  const list = loadHistory();
+  const section = document.getElementById('history-section');
+  const container = document.getElementById('history-list');
+  if (!list.length) { section.style.display = 'none'; return; }
+  section.style.display = 'block';
+  container.innerHTML = list.map((entry, i) => `
+    <div class="history-item" data-index="${i}">
+      <img class="history-thumb" src="${entry.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22/>'}" alt="">
+      <div class="history-info">
+        <div class="history-name">${entry.product_name_ja}</div>
+        <div class="history-price">${entry.avg_usd ? '$' + entry.avg_usd.toFixed(0) + ' (¥' + (entry.avg_jpy||'?').toLocaleString() + ')' : '価格不明'}</div>
+      </div>
+    </div>
+  `).join('');
+
+  container.querySelectorAll('.history-item').forEach(el => {
+    el.addEventListener('click', () => {
+      const idx = parseInt(el.dataset.index);
+      const entry = list[idx];
+      currentResult = entry.result;
+      currentImageDataUrl = entry.image || null;
+      renderResult(entry.result);
+    });
+  });
+}
+
+// ============================================================
+// Rescan button
+// ============================================================
+document.getElementById('btn-rescan').addEventListener('click', () => {
+  showState('camera');
+  startCamera();
+});
+
+// ============================================================
+// Offline detection
+// ============================================================
+const offlineBanner = document.getElementById('offline-banner');
+window.addEventListener('online',  () => offlineBanner.style.display = 'none');
+window.addEventListener('offline', () => offlineBanner.style.display = 'block');
+if (!navigator.onLine) offlineBanner.style.display = 'block';
+
+// ============================================================
+// Service Worker registration
+// ============================================================
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(console.warn);
+}
+
+// ============================================================
+// Boot
+// ============================================================
+startCamera();
+</script>
+</body>
+</html>
